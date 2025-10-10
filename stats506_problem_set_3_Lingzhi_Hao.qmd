@@ -1,0 +1,443 @@
+---
+title: "STATS 506 Problem Set 3"
+author: "Lingzhi Hao"
+format:
+  html: 
+    code-fold: true
+    embed-resources: true
+  pdf: default
+---
+
+## **GitHub Repository:** <https://github.com/Lingzhi-Hao/STATS-506-Problem-Set-03>
+
+**Problem 1**
+
+\(a\)
+
+```{r}
+library(haven)
+aux <- read_xpt("AUX_I.xpt")
+demo <- read_xpt("DEMO_I.xpt")
+data <- merge(aux, demo, by = "SEQN")
+dim(data)
+```
+
+\(b\)
+
+For the Annual household income, there are two open-ended income categories 12 "\$20,000 and Over" and 13 "Under 20,000", which are ambiguous and overlap with other income ranges. I treated 12 and 13 as missing values to main a consistent order.
+
+```{r}
+data$DMDCITZN[data$DMDCITZN %in% c(7, 9)] <- NA
+data$INDHHIN2[data$INDHHIN2 %in% c(12, 13, 77, 99)] <- NA
+
+data$gender <- factor(data$RIAGENDR, levels = c(1,2), labels = c("Male", "Female"))
+data$citizen <- factor(data$DMDCITZN, levels = c(1,2), labels = c("Citizen", "Not_citizen"))
+data$n_child_under5 <- as.numeric(data$DMDHHSZA)
+
+income_labels <- c(
+  "$0 to $4,999",
+  "$5,000 to $9,999",
+  "$10,000 to $14,999",
+  "$15,000 to $19,999",
+  "$20,000 to $24,999",
+  "$25,000 to $34,999",
+  "$35,000 to $44,999",
+  "$45,000 to $54,999",
+  "$55,000 to $64,999",
+  "$65,000 to $74,999",
+  "$75,000 to $99,999",
+  "$100,000 and Over"
+)
+income_levels <- c(1:10,14,15)
+data$annual_household_income <- factor(data$INDHHIN2,
+                                       levels = income_levels, 
+                                       labels = income_labels, 
+                                       ordered = TRUE)
+
+
+```
+
+\(c\)
+
+*Fitting Poisson regression models*
+
+```{r}
+data$AUXTWIDR[data$AUXTWIDR %in% c(555, 777, 888)] <- NA
+data$AUXTWIDL[data$AUXTWIDL %in% c(555, 777, 888)] <- NA
+
+data$right_ear <- as.numeric(data$AUXTWIDR) 
+data$left_ear <- as.numeric(data$AUXTWIDL)
+data$annual_household_income <- as.numeric(data$annual_household_income)
+
+model_1R <- glm(right_ear ~ gender, data = data, family = poisson)
+model_2R <- glm(right_ear ~ gender + citizen + n_child_under5 + annual_household_income, data = data, family = poisson)
+model_1L <- glm(left_ear ~ gender, data = data, family = poisson)
+model_2L <- glm(left_ear ~ gender + citizen + n_child_under5 + annual_household_income, data = data, family = poisson)
+```
+
+*Producing a table (using stargazer)*
+
+```{r, results='asis'}
+library(pscl)
+library(stargazer)
+
+r2_1R <- pR2(model_1R)["McFadden"]
+r2_2R <- pR2(model_2R)["McFadden"]
+r2_1L <- pR2(model_1L)["McFadden"]
+r2_2L <- pR2(model_2L)["McFadden"]
+
+stargazer(model_1R, model_2R, model_1L, model_2L,
+          type = "html", 
+          title = "Poisson Regression Models: Tympanometric Width (IRR)",
+          dep.var.labels = c("Right Ear Width", "Left Ear Width"),
+          covariate.labels = c("Female (vs. Male)", "Not Citizen (vs. Citizen)",
+                               "No. Children $\\le$ 5", "Annual Income Rank (Cont.)",
+                               "Constant"),
+          ci = TRUE, ci.level = 0.95,
+          apply.coef = exp,
+          digits = 3,
+
+          add.lines = list(
+              c("N (Sample Size)", nobs(model_1R), nobs(model_2R), nobs(model_1L), nobs(model_2L)),
+              c("AIC", round(AIC(model_1R), 2), round(AIC(model_2R), 2), round(AIC(model_1L), 2), round(AIC(model_2L), 2)),
+              c("Pseudo-Rsq (McFadden)", round(r2_1R, 4), round(r2_2R, 4), round(r2_1L, 4), round(r2_2L, 4))
+          ),
+          notes = "Coefficients are Incidence Rate Ratios (IRR) with 95% Confidence Intervals.",
+          star.cutoffs = c(0.05, 0.01, 0.001)
+)
+```
+
+\(d\)
+
+```{r}
+library(emmeans)
+
+
+gender_coef_2L <- summary(model_2L)$coefficients["genderFemale", 1]
+gender_ci_2L <- exp(confint(model_2L)["genderFemale", ])
+gender_irr_2L <- exp(gender_coef_2L)
+gender_p_value <- summary(model_2L)$coefficients["genderFemale", 4]
+
+irr_evidence_2L <- data.frame(
+  Term = "Female (vs. Male)",
+  IRR = round(gender_irr_2L, 4),
+  CI_Lower = round(gender_ci_2L[1], 4),
+  CI_Upper = round(gender_ci_2L[2], 4),
+  P_Value = gender_p_value
+)
+
+print(irr_evidence_2L)
+```
+
+Since 1 is not included in the 95% CI, and p\<0.0001, there is a difference between males and females in terms of their incidence risk ratio. The Tympanometric width measure of female is 1.87% higher than that of male.
+
+```{r}
+emms_gender <- emmeans(model_2L, ~ gender, type = "response") 
+test <- pairs(emms_gender)
+print(test)
+```
+
+Since the Male/ Female ratio = 0.982, Female/ Male ratio = 1/0.982 = 1.0183, and p\<0.0001, the predicted value of Tympanometric width measure of the left ears differs between men and women. The predicted value of Tympanometric width measure of the left ears of women is 1.83% higher than that of men.
+
+**Problem 2 - Sakila**
+
+```{r}
+library(DBI)
+library(RSQLite)
+library(microbenchmark)
+sakila <- dbConnect(RSQLite::SQLite(), "sakila_master.db")
+dbListTables(sakila)
+```
+
+*(a) Customers of each store*
+
+*Store* *1* has *326* customers, and *97.54601%* are active; *Store* *2* has *273* customers, and *97.43590%* are active. Approach 2 using a single SQL query is much faster than Approach 1, and Approach 1 takes about 3.5 times longer time than Approach 2.
+
+1.  SQL + R
+
+    ```{r}
+    #' Function to use SQL query to extract the appropriate table(s), then use regular R operations on those data.frames to count number of customers and active customer percentage
+    #' @param sakila A DBIConnection object connected to the Sakila SQLite database
+    #' 
+    #' @return The number of customers and active customer percentage of each store
+    a1 <- function(sakila){
+      customer <- dbGetQuery(sakila, "SELECT store_id, active FROM customer;")
+      
+      customer_count <- as.data.frame(table(customer$store_id))
+      names(customer_count) <- c("store_id", "customer_count")
+      
+      active_count <- aggregate(active ~ store_id, data = customer, FUN = function(x) sum(x == 1 | x == "1", na.rm = TRUE))
+      names(active_count)[2] <- "active_count"
+      
+      customer_count$store_id <- as.numeric(as.character(customer_count$store_id))
+      
+      result <- merge(customer_count, active_count, by = "store_id", all = TRUE)
+      result$active_percentage <- 100 * result$active_count/result$customer_count
+
+      return(result)
+    }
+
+    a1(sakila)
+    ```
+
+2.  Single SQL
+
+    ```{r}
+    #' Function to use a single SQL query to count number of customers and active customer percentage
+    #' @param sakila A DBIConnection object connected to the Sakila SQLite database
+    #' 
+    #' @return The number of customers and active customer percentage of each store
+    a2 <- function(sakila){
+      dbGetQuery(sakila, "
+                SELECT s.store_id,
+                       COUNT(c.customer_id) AS customer_count,
+                       100.0 * SUM(CASE WHEN c.active = 1 THEN 1 ELSE 0 END) / COUNT(c.customer_id) AS active_percentage
+                  FROM store AS s
+                       LEFT JOIN
+                       (SELECT cu.customer_id,
+                               cu.store_id,
+                               cu.active
+                          FROM customer AS cu
+                       ) AS c ON c.store_id = s.store_id
+                 GROUP BY s.store_id
+                 ORDER BY s.store_id;
+                ")
+    }
+    a2(sakila)
+    ```
+
+3.  Comparison
+
+    ```{r}
+    microbenchmark(
+      a1(sakila),
+      a2(sakila)
+    )
+    ```
+
+*(b) Staff members*
+
+*Staff 1* is *Mike Hillyer* from *Canada*; *Staff 2* is *Jon Stephens* from *Australia*. Approach 2 using a single SQL query is much faster than Approach 1, and Approach 1 takes about 8 times longer time than Approach 2.
+
+1.  SQL + R
+
+    ```{r}
+    #' Function to use SQL query to extract the appropriate table(s), then use regular R operations on those data.frames to make a table of the name and country of each staff member.
+    #' @param sakila A DBIConnection object connected to the Sakila SQLite database
+    #' 
+    #' @return A table of the name and country of each staff member
+    b1 <- function(sakila){
+      staff <- dbGetQuery(sakila, "SELECT staff_id, first_name, last_name, address_id FROM staff;")
+      address <- dbGetQuery(sakila, "SELECT address_id, city_id FROM address;")
+      city <- dbGetQuery(sakila, "SELECT city_id, country_id FROM city;")
+      country <- dbGetQuery(sakila, "SELECT country_id, country FROM country;")
+      
+      staff_address <- merge(staff, address, by = "address_id")
+      staff_city <- merge(staff_address, city, by = "city_id")
+      staff_country <- merge(staff_city, country, by = "country_id")
+      
+      staff_country_table <- data.frame(
+        staff_id = staff_country$staff_id,
+        staff_name = paste(staff_country$first_name, staff_country$last_name),
+        country = staff_country$country
+      )
+      staff_country_table <- staff_country_table[order(staff_country_table$staff_id),]
+      
+      staff_country_table
+    }
+
+    b1(sakila)
+    ```
+
+2.  Single SQL
+
+    ```{r}
+    #' Function to use a single SQL query to make a table of the name and country of each staff member
+    #' @param sakila A DBIConnection object connected to the Sakila SQLite database
+    #' 
+    #' @return A table of the name and country of each staff member
+    b2 <- function(sakila){
+      dbGetQuery(sakila, "
+                 SELECT s.staff_id,
+                        s.first_name || ' ' || s.last_name AS staff_name,
+                        co.country AS country
+                   FROM staff AS s
+                   JOIN address AS a ON s.address_id = a.address_id
+                   JOIN city AS c ON a.city_id = c.city_id
+                   JOIN country AS co ON c.country_id = co.country_id
+                  ORDER BY staff_id;
+                 ")
+    }
+    b2(sakila)
+    ```
+
+3.  Comparison
+
+    ```{r}
+    microbenchmark(
+      b1(sakila),
+      b2(sakila)
+    )
+    ```
+
+*(c) Films rented for the highest dollar value*
+
+The name of film rented for the highest dollar value is *TELEGRAPH VOYAGE*. Approach 2 using a single SQL query is faster than Approach 1, and Approach 1 takes about 1.5 times longer time than Approach 2.
+
+1.  SQL + R
+
+    ```{r}
+    #' Function to use SQL query to extract the appropriate table(s), then use regular R operations on those data.frames to get the name(s) of film(s) rented for the highest dollar value
+    #' @param sakila A DBIConnection object connected to the Sakila SQLite database
+    #' 
+    #' @return The name(s) of film(s) rented for the highest dollar value
+    c1 <- function(sakila){
+      film <- dbGetQuery(sakila, "SELECT film_id, title FROM film;")
+      inventory <- dbGetQuery(sakila, "SELECT film_id, inventory_id FROM inventory;")
+      rental <- dbGetQuery(sakila, "SELECT inventory_id, rental_id FROM rental;")
+      payment <- dbGetQuery(sakila, "SELECT rental_id, amount FROM payment;")
+      
+      film_inventory <- merge(film, inventory, by = "film_id")
+      film_rental <- merge(film_inventory, rental, by = "inventory_id")
+      film_payment <- merge(film_rental, payment, by = "rental_id")
+      
+      total_value <- aggregate(amount ~ film_id + title, data = film_payment, FUN = sum)
+      names(total_value)[3] <- "total_rent"
+      max_value <- max(total_value$total_rent)
+      
+      film_rent_table <- total_value[total_value$total_rent == max_value,]
+      
+      film_rent_table$title
+    }
+
+    c1(sakila)
+    ```
+
+2.  Single SQL
+
+    ```{r}
+    #' Function to use a single SQL query to get the name(s) of film(s) rented for the highest dollar value
+    #' @param sakila A DBIConnection object connected to the Sakila SQLite database
+    #' 
+    #' @return The name(s) of film(s) rented for the highest dollar value
+    c2 <- function(sakila){
+      dbGetQuery(sakila, "
+                 WITH film_value AS (
+                 SELECT f.title,
+                        SUM(p.amount) AS total
+                   FROM film AS f
+                   JOIN inventory i ON i.film_id = f.film_id
+                   JOIN rental r ON r.inventory_id = i.inventory_id
+                   JOIN payment p ON p.rental_id = r.rental_id
+                  GROUP BY f.title
+                 ) 
+                 SELECT title From film_value WHERE total = (SELECT MAX(total) FROM film_value);
+                 ")
+    }
+
+    c2(sakila)
+    ```
+
+3.  Comparison
+
+    ```{r}
+    microbenchmark(
+      c1(sakila),
+      c2(sakila)
+    )
+    ```
+
+**Problem 3 - Australian Records**
+
+*(a) Websites*
+
+```{r}
+au <- read.csv("au-500.csv", stringsAsFactors = FALSE)
+
+mean(grepl("\\.com$", au$web)) * 100
+```
+
+*0%* of the websites are .com's.
+
+*(b) Email addresses*
+
+```{r}
+domain <- sub(".*@", "", au$email)
+sort(table(domain), decreasing = TRUE)[1]
+```
+
+The most common domain name among the email addresses is *"hotmail.com".*
+
+*(c) Company names*
+
+1.  *9%* of the company names contain a non-alphabetic character, excluding commas and whitespace.
+
+    ```{r}
+    non_alphabetic_1 <- grepl("[^A-Za-z ,]", au$company_name)
+    mean(non_alphabetic_1) * 100
+    ```
+
+2.  *0.8%* of the company names contain a non-alphabetic character, excluding commas, whitespace, and ampersands ("&").
+
+    ```{r}
+    non_alphabetic_2 <- grepl("[^A-Za-z ,&]", au$company_name)
+    mean(non_alphabetic_2) * 100
+    ```
+
+*(d) Phone numbers*
+
+1.  phone1
+
+    ```{r}
+    au$phone1_clean <- gsub("[^0-9]", "", au$phone1)
+    au$phone1 <- gsub("(\\d{4})(\\d{3})(\\d{3})", "\\1-\\2-\\3", au$phone1_clean)
+    head(au$phone1, 10)
+    ```
+
+2.  phone2
+
+    ```{r}
+    au$phone2_clean <- gsub("[^0-9]", "", au$phone2)
+    au$phone2 <- gsub("(\\d{4})(\\d{3})(\\d{3})", "\\1-\\2-\\3", au$phone2_clean)
+    head(au$phone2, 10)
+    ```
+
+*(e) Histogram of the log of the apartment numbers for all address*
+
+```{r}
+apt_num <- as.numeric(sub(".*[^0-9](\\d+)$", "\\1", au$address))
+
+apt_num_clean <- apt_num[!is.na(apt_num)]
+
+hist(log(apt_num_clean),
+     main = "Histogram of log(Apartment Numbers)",
+     xlab = "log(Apartment Number)")
+
+```
+
+Only valid apartment numbers were used for the histogram, and missing values were excluded before taking the logarithm (some addresses do not have an apartment number at the end).
+
+*(f) Benford's law*
+
+```{r}
+leading_digit <- as.integer(substr(apt_num_clean, 1, 1))
+
+prob <- table(leading_digit)/length(leading_digit)
+benford_p <- log10(1+1/(1:9))
+
+plot(1:9, prob, type = "b", pch = 16, lwd = 2, col = "grey40",
+     ylim = c(0, max(c(prob, benford_p)) * 1.1),
+     xlab = "Leading digit", ylab = "Proportion",
+     main = "Observed vs. Benford's Law")
+
+lines(1:9, benford_p, type = "b", pch = 17, lwd = 2, col = "red")
+
+legend("topright",
+       legend = c("Observed", "Benford's Law"),
+       pch = c(16, 17), lwd = 2, col = c("grey40", "red"), bty = "n")
+axis(1, at = 1:9, labels = 1:9)
+axis(2, at = seq(0, 0.35, by = 0.05), las = 1)
+
+```
+
+From the plot, the distribution of the leading digits of the apartment numbers in the dataset deviates from the theoretical distribution in Benford's Law. The apartment numbers do not follow Benford's Law, and they cannot pass as real data.
